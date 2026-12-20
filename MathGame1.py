@@ -95,6 +95,12 @@ GAME_CSS = '''
     .board-grid.skull-board {
         background: #263d39;
     }
+    .board-hex-grid {
+        background: #91a88f;
+    }
+    .board-hex-grid.skull-board {
+        background: #142925;
+    }
     .board-hex-cell, .board-hex-result {
         position: absolute;
         width: 15.8333%;
@@ -124,12 +130,18 @@ GAME_CSS = '''
         border-radius: inherit;
         background: linear-gradient(160deg, rgba(255, 255, 255, 0.5), rgba(147, 183, 151, 0.15));
     }
+    .board-hex-cell.q-btn--outline::before {
+        border-width: 0;
+    }
     .skull-board .board-cell.q-btn--outline::before {
         background: linear-gradient(160deg, rgba(179, 209, 195, 0.2), rgba(4, 20, 18, 0.2));
     }
     .board-result-cell {
         border-width: 2px;
         border-color: #60766a;
+    }
+    .board-result-cell.board-hex-result {
+        border-width: 0;
     }
     .board-number {
         font-size: min(max(26px, 8cqw), 48px, 12.5cqw);
@@ -1182,6 +1194,32 @@ def skull_overlay(analysis: BoardAnalysis, board_mode: str = 'square') -> str:
     return overlay_svg(crosses)
 
 
+def hex_boundary_overlay(skull_target: bool, result_board: bool) -> str:
+    if result_board:
+        color = '#60766a'
+    elif skull_target:
+        color = 'white'
+    else:
+        color = 'var(--q-primary)'
+    outlines = []
+    for position in HEX_POSITIONS:
+        center_x, center_y = cell_center(position, 'hex')
+        points = (
+            (center_x - 23.75, center_y - 41.15),
+            (center_x + 23.75, center_y - 41.15),
+            (center_x + 47.5, center_y),
+            (center_x + 23.75, center_y + 41.15),
+            (center_x - 23.75, center_y + 41.15),
+            (center_x - 47.5, center_y),
+        )
+        point_string = ' '.join(f'{x},{y}' for x, y in points)
+        outlines.append(
+            f'<polygon points="{point_string}" fill="none" stroke="{color}" '
+            'stroke-width="2" vector-effect="non-scaling-stroke"/>'
+        )
+    return overlay_svg(outlines)
+
+
 def draw_board(board: dict[Position, Cell], on_place, doors_only: bool = False,
                analysis: BoardAnalysis | None = None, skull_target: bool = False,
                board_mode: str = 'square') -> None:
@@ -1254,7 +1292,8 @@ def draw_hex_board(board: dict[Position, Cell], on_place, doors_only: bool = Fal
     grid_classes = 'board-grid board-hex-grid w-full relative aspect-square'
     if skull_target:
         grid_classes += ' skull-board'
-    with ui.element('div').classes('board-frame w-full'), ui.element('div').classes(grid_classes):
+    with ui.element('div').classes('board-frame w-full'), \
+            ui.element('div').classes(grid_classes).style('container-type: inline-size'):
         for position in HEX_POSITIONS:
             row, column = position
             value = board[position]
@@ -1285,7 +1324,7 @@ def draw_hex_board(board: dict[Position, Cell], on_place, doors_only: bool = Fal
                         cell.style('background-color: #86efac')
                     text = ui.label(label).classes('relative z-20')
                     if (value is None and door) or value == SKULL:
-                        text.style('font-size: 1.35rem; line-height: 1')
+                        text.style('font-size: calc(100cqw / 6 * 0.8); line-height: 1')
                     elif isinstance(value, int):
                         text.classes('board-number')
                 continue
@@ -1295,11 +1334,16 @@ def draw_hex_board(board: dict[Position, Cell], on_place, doors_only: bool = Fal
             ).style(placement).props(f'outline aria-label="{description}"')
             if skull_target:
                 button.props('color=white')
+            if (value is None and door) or value == SKULL:
+                button.style('font-size: calc(100cqw / 6 * 0.8); line-height: 1')
             if not enabled:
                 button.disable()
+        ui.html(hex_boundary_overlay(skull_target, analysis is not None), sanitize=False).classes(
+            'absolute inset-0 w-full h-full pointer-events-none z-10'
+        )
         if analysis is not None:
             ui.html(score_overlay(analysis, 'hex'), sanitize=False).classes(
-                'absolute inset-0 w-full h-full pointer-events-none z-10'
+                'absolute inset-0 w-full h-full pointer-events-none z-20'
             )
             ui.html(skull_overlay(analysis, 'hex'), sanitize=False).classes(
                 'absolute inset-0 w-full h-full pointer-events-none z-30'

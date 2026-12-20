@@ -530,6 +530,31 @@ class GameTests(unittest.TestCase):
         self.assertEqual(set(player.board), set(HEX_POSITIONS))
         self.assertTrue(all(len(neighbors(position, 'hex')) <= 6 for position in HEX_POSITIONS))
 
+    def test_hex_board_draws_an_outline_for_every_cell(self):
+        rendered_buttons = []
+
+        def make_button(*args, **kwargs):
+            button = MagicMock()
+            button.classes.return_value = button
+            button.style.return_value = button
+            button.props.return_value = button
+            rendered_buttons.append(button)
+            return button
+
+        board = dict.fromkeys(HEX_POSITIONS)
+        skull_position = next(position for position in HEX_POSITIONS if position not in HEX_DOORS)
+        board[skull_position] = SKULL
+        with patch('MathGame1.ui') as ui:
+            ui.button.side_effect = make_button
+            draw_board(board, None, board_mode='hex')
+        self.assertEqual(ui.button.call_count, len(HEX_POSITIONS))
+        self.assertEqual(ui.html.call_count, 1)
+        self.assertEqual(ui.html.call_args.args[0].count('<polygon '), len(HEX_POSITIONS))
+        large_symbol_style = 'font-size: calc(100cqw / 6 * 0.8); line-height: 1'
+        for position in (next(iter(HEX_DOORS)), skull_position):
+            button = rendered_buttons[HEX_POSITIONS.index(position)]
+            self.assertEqual(button.style.call_args_list[-1].args[0], large_symbol_style)
+
     def test_choices_and_special_dice(self):
         self.game.roll = (2, 3, 4)
         self.assertEqual(self.game.choices(), [2, 3, 4, 5, 6, 7, 9])
