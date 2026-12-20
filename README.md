@@ -38,20 +38,19 @@ la partida termina y se muestran sus resultados.
 
 - La partida termina cuando todos los tableros tienen ocupadas sus casillas
   sin puerta, aunque queden puertas vacías.
-- Todos juegan una vez por turno. Cuando todos han actuado o pasado, cada
-  jugador debe pulsar «Continuar» antes de comenzar el siguiente turno o ver
-  los resultados finales. Al crear la partida se puede limitar esta espera:
-  si se agota el plazo compartido, se continúa automáticamente aunque falten
-  confirmaciones. Por defecto la espera no tiene límite. Un jugador sin
-  casillas libres del tipo de la tirada pasa, pero puede seguir colocando
-  calaveras en tableros ajenos.
-- Al crear una partida se puede activar un límite de segundos por turno; por
-  defecto no hay límite. Todos los jugadores comparten la cuenta atrás, aunque
-  cada uno solo ve su propio cronómetro. Este comienza al iniciarse el turno,
-  después de las confirmaciones o al agotarse la espera para continuar. Al agotarse, el
-  servidor juega por quienes aún no lo han hecho: elige al azar un número
-  válido y una casilla válida vacía, o coloca una calavera en una casilla
-  válida aleatoria del tablero asignado.
+- Todos juegan una vez por turno. Si no se limita el tiempo por turno, al
+  terminar todos sus jugadas se avanza automáticamente al siguiente turno.
+  Con límite de tiempo por turno, cada jugador debe pulsar «Continuar» antes
+  del siguiente turno o de ver los resultados finales. En ese caso también se
+  puede fijar una espera máxima compartida para continuar; al agotarse, se
+  avanza aunque falten confirmaciones. Un jugador sin casillas libres del
+  tipo de la tirada pasa, pero puede seguir colocando calaveras en tableros ajenos.
+- El límite de segundos por turno es opcional. Todos los jugadores comparten
+  la cuenta atrás, aunque cada uno solo ve su propio cronómetro. Este comienza
+  al iniciarse el turno, después de las confirmaciones o al agotarse la espera
+  para continuar. Al agotarse, el servidor juega por quienes aún no lo han
+  hecho: elige al azar un número válido y una casilla válida vacía, o coloca
+  una calavera en una casilla válida aleatoria del tablero asignado.
 - La llave obliga a usar una puerta. El corazón permite escoger del 1 al 15,
   también cuando sale junto con la llave; en ese caso se usa una puerta.
   La calavera prevalece sobre ambos y asigna aleatoriamente a cada jugador el tablero de otra persona,

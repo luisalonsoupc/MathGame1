@@ -553,6 +553,9 @@ class Game:
             self.finish_turn()
 
     def finish_turn(self) -> None:
+        if self.turn_seconds is None:
+            self.next_turn()
+            return
         self.state = 'between_turns'
         self.deadline = None
         self.continue_deadline = (time.monotonic() + self.continue_seconds
@@ -629,6 +632,8 @@ def create_game(name: str, turn_seconds: int | None = None,
     for value, description in ((turn_seconds, 'por turno'), (continue_seconds, 'para continuar')):
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
             raise ValueError(f'El tiempo {description} debe ser un número entero de segundos mayor que cero.')
+    if continue_seconds is not None and turn_seconds is None:
+        raise ValueError('La espera máxima para continuar requiere un límite de tiempo por turno.')
     while True:
         code = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         if code not in ROOMS:
@@ -724,9 +729,8 @@ def index() -> None:
     with ui.column().classes('w-full max-w-lg mx-auto p-4 gap-4') as page:
         has_rooms = bool(ROOMS)
         ui.html(LOGO_SVG, sanitize=False).classes('game-logo')
-        description = ui.label('Crea una partida o únete con el código que te hayan compartido.').set_visibility(has_rooms)
+        description = ui.label('Crea una partida o selecciona una sala disponible para unirte.').set_visibility(has_rooms)
         name = ui.input('Tu nombre', validation={'Máximo 30 caracteres': lambda v: len(v or '') <= 30}).classes('w-full')
-        code = ui.input('Código de partida').props('maxlength=6').classes('w-full').set_visibility(has_rooms)
 
         def create() -> None:
             with page, ui.dialog() as dialog, ui.card().classes('w-full max-w-sm'):
@@ -735,8 +739,15 @@ def index() -> None:
                 seconds = ui.number('Segundos por turno', value=30, min=1, step=1,
                                     precision=0).bind_visibility_from(timed, 'value')
                 timed_continue = ui.checkbox('Limitar la espera para continuar', value=False)
+                timed_continue.bind_enabled_from(timed, 'value')
                 continue_seconds = ui.number('Segundos para continuar', value=15, min=1, step=1,
                                              precision=0).bind_visibility_from(timed_continue, 'value')
+
+                def reset_continue_limit(event) -> None:
+                    if not event.value:
+                        timed_continue.value = False
+
+                timed.on_value_change(reset_continue_limit)
 
                 def read_seconds(enabled: bool | None, value: float | None, description: str) -> int | None:
                     if not enabled:
@@ -762,10 +773,10 @@ def index() -> None:
             dialog.on('hide', lambda: dialog.delete())
             dialog.open()
 
-        def join() -> None:
-            game = ROOMS.get((code.value or '').strip().upper())
-            if game is None:
-                ui.notify('No existe una partida con ese código.', type='negative')
+        def join(game_code: str) -> None:
+            game = ROOMS.get(game_code)
+            if game is None or game.state != 'waiting':
+                ui.notify('La partida ya no está disponible.', type='negative')
                 return
             try:
                 player = game.add_player(name.value or '')
@@ -777,13 +788,15 @@ def index() -> None:
         @ui.refreshable
         def available_games(codes: tuple[str, ...], has_rooms: bool) -> None:
             if codes:
-                ui.label('Partidas disponibles: ' + ', '.join(codes))
-                ui.button('Unirse a la partida', on_click=join).classes('w-full')
+                ui.label('Partidas disponibles')
+                for game_code in codes:
+                    ui.button(f'Unirse a {game_code}',
+                              on_click=lambda _event, code=game_code: join(code)).classes('w-full')
                 ui.button('Crear partida', on_click=create).props('outline').classes('w-full')
             else:
-                ui.button('Crear partida', on_click=create).classes('w-full')
                 if has_rooms:
-                    ui.button('Unirse a la partida', on_click=join).props('outline').classes('w-full')
+                    ui.label('No hay partidas disponibles para unirse.')
+                ui.button('Crear partida', on_click=create).classes('w-full')
 
         def waiting_codes() -> tuple[str, ...]:
             return tuple(sorted(game.code for game in ROOMS.values() if game.state == 'waiting'))
@@ -798,7 +811,7 @@ def index() -> None:
             state = (waiting_codes(), bool(ROOMS))
             if state != seen_state:
                 seen_state = state
-                for element in (description, code, footer):
+                for element in (description, footer):
                     element.set_visibility(state[1])
                 available_games.refresh(*state)
 

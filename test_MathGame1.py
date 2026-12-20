@@ -39,7 +39,8 @@ class IndexTests(unittest.TestCase):
             wrapped.refresh.side_effect = render
             return wrapped
 
-        with patch.dict(ROOMS, {}, clear=True), patch('MathGame1.ui') as ui:
+        with patch.dict(ROOMS, {}, clear=True), patch.dict(TOKENS, {}, clear=True), \
+                patch('MathGame1.ui') as ui:
             ui.button.side_effect = make_button
             ui.label.side_effect = make_label
             ui.input.side_effect = make_input
@@ -51,7 +52,6 @@ class IndexTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in ui.button.call_args_list],
                              ['Crear partida'])
             buttons[0].props.assert_not_called()
-            inputs['Código de partida'].set_visibility.assert_called_once_with(False)
             inputs['Tu nombre'].set_visibility.assert_not_called()
             for label in labels.values():
                 label.set_visibility.assert_called_once_with(False)
@@ -59,44 +59,51 @@ class IndexTests(unittest.TestCase):
 
             ROOMS['NEW123'] = Game('NEW123')
             update()
-            ui.label.assert_any_call('Partidas disponibles: NEW123')
+            ui.label.assert_any_call('Partidas disponibles')
             self.assertEqual([call.args[0] for call in ui.button.call_args_list[-2:]],
-                             ['Unirse a la partida', 'Crear partida'])
-            inputs['Código de partida'].set_visibility.assert_called_with(True)
+                             ['Unirse a NEW123', 'Crear partida'])
             self.assertEqual(inputs['Tu nombre'].value, 'Ana')
+            join = ui.button.call_args_list[-2].kwargs['on_click']
+            join(None)
+            token = ui.navigate.to.call_args.args[0].split('=')[1]
+            self.assertIs(TOKENS[token], ROOMS['NEW123'])
             ROOMS.clear()
             update()
 
             ROOMS['PLAYIN'] = Game('PLAYIN', state='playing')
             update()
-            self.assertEqual([call.args[0] for call in ui.button.call_args_list[-2:]],
-                             ['Crear partida', 'Unirse a la partida'])
-            inputs['Código de partida'].set_visibility.assert_called_with(True)
+            self.assertEqual(ui.button.call_args.args[0], 'Crear partida')
+            ui.label.assert_any_call('No hay partidas disponibles para unirse.')
             self.assertEqual(inputs['Tu nombre'].value, 'Ana')
 
             ROOMS.update({'Z12345': Game('Z12345'), 'A12345': Game('A12345'),
                           'FINISH': Game('FINISH', state='finished')})
             update()
-            ui.label.assert_any_call('Partidas disponibles: A12345, Z12345')
-            self.assertEqual([call.args[0] for call in ui.button.call_args_list[-2:]],
-                             ['Unirse a la partida', 'Crear partida'])
-            buttons[-2].props.assert_not_called()
+            self.assertEqual([call.args[0] for call in ui.button.call_args_list[-3:]],
+                             ['Unirse a A12345', 'Unirse a Z12345', 'Crear partida'])
+            buttons[-3].props.assert_not_called()
             buttons[-1].props.assert_called_once_with('outline')
+            for room_code in ('A12345', 'Z12345'):
+                button = next(call for call in ui.button.call_args_list
+                              if call.args[0] == f'Unirse a {room_code}')
+                button.kwargs['on_click'](None)
+                token = ui.navigate.to.call_args.args[0].split('=')[1]
+                self.assertIs(TOKENS[token], ROOMS[room_code])
 
             update()
             self.assertEqual(ui.button.call_count, 8)
             ROOMS['A12345'].state = 'playing'
             update()
-            ui.label.assert_any_call('Partidas disponibles: Z12345')
+            self.assertEqual([call.args[0] for call in ui.button.call_args_list[-2:]],
+                             ['Unirse a Z12345', 'Crear partida'])
             ROOMS['Z12345'].state = 'playing'
             update()
-            self.assertEqual([call.args[0] for call in ui.button.call_args_list[-2:]],
-                             ['Crear partida', 'Unirse a la partida'])
+            self.assertEqual(ui.button.call_args.args[0], 'Crear partida')
             ROOMS.clear()
             update()
+            self.assertEqual(ui.button.call_count, 12)
             self.assertEqual(ui.button.call_args.args[0], 'Crear partida')
-            inputs['Código de partida'].set_visibility.assert_called_with(False)
-            self.assertEqual(ui.input.call_count, 2)
+            self.assertEqual(ui.input.call_count, 1)
 
     def test_creation_dialog_validates_and_applies_optional_time(self):
         def refreshable(render):
@@ -115,6 +122,11 @@ class IndexTests(unittest.TestCase):
                                      MagicMock(bind_visibility_from=MagicMock(return_value=continue_seconds))]
             index()
             ui.button.call_args.kwargs['on_click']()
+            continue_checkbox.bind_enabled_from.assert_called_once_with(checkbox, 'value')
+            reset_continue = checkbox.on_value_change.call_args.args[0]
+            continue_checkbox.value = True
+            reset_continue(MagicMock(value=False))
+            self.assertFalse(continue_checkbox.value)
             self.assertEqual(ROOMS, {})
             confirm = next(call.kwargs['on_click'] for call in ui.button.call_args_list
                            if call.args[0] == 'Crear')
@@ -198,6 +210,8 @@ class TimedGameTests(unittest.TestCase):
                 for value in (0, -1, 1.5, True, '10'):
                     with self.subTest(value=value), self.assertRaises(ValueError):
                         create_game('Luis', value)
+                with self.assertRaisesRegex(ValueError, 'requiere un límite de tiempo por turno'):
+                    create_game('Luis', continue_seconds=15)
                 game, _ = create_game('Luis', 10)
                 self.assertEqual(game.turn_seconds, 10)
 
@@ -351,7 +365,7 @@ class ContinueTimeoutTests(unittest.TestCase):
         self.assertIsNone(self.game.continue_deadline)
 
     def test_departure_that_completes_turn_starts_continue_limit(self):
-        game = Game('TEST', continue_seconds=5)
+        game = Game('TEST', turn_seconds=10, continue_seconds=5)
         players = [game.add_player(name) for name in ('Ana', 'Luis', 'María')]
         with patch('MathGame1.time.monotonic', return_value=100), \
                 patch('MathGame1.RNG.choice', return_value=(2, 3, 4)):
@@ -429,7 +443,7 @@ class DisconnectionTests(unittest.IsolatedAsyncioTestCase):
     def test_departure_unblocks_playing_and_between_turns(self):
         for state in ('playing', 'between_turns'):
             with self.subTest(state=state):
-                game = Game('TEST')
+                game = Game('TEST', turn_seconds=10)
                 ana, luis, maria = [game.add_player(name) for name in ('Ana', 'Luis', 'María')]
                 with patch('MathGame1.RNG.choice', return_value=(2, 3, 4)):
                     game.start(ana.token)
@@ -460,7 +474,7 @@ class DisconnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(game.deadline)
 
     def test_skull_target_is_reassigned_and_full_target_passes(self):
-        game = Game('TEST')
+        game = Game('TEST', turn_seconds=10)
         ana, luis, maria = [game.add_player(name) for name in ('Ana', 'Luis', 'María')]
         for pos in POSITIONS:
             if pos not in DOORS:
@@ -481,7 +495,7 @@ class DisconnectionTests(unittest.IsolatedAsyncioTestCase):
 
 class GameTests(unittest.TestCase):
     def setUp(self):
-        self.game = Game('TEST')
+        self.game = Game('TEST', turn_seconds=20)
         self.first = self.game.add_player('Ana')
         self.second = self.game.add_player('Luis')
 
@@ -583,6 +597,17 @@ class GameTests(unittest.TestCase):
         self.assertEqual(self.game.ready, set())
         with self.assertRaises(ValueError):
             self.game.place(self.first.token, normal, 1, turn)
+
+    def test_unlimited_game_advances_immediately_after_everyone_plays(self):
+        game = Game('TEST')
+        first, second = game.add_player('Ana'), game.add_player('Luis')
+        with patch('MathGame1.RNG.choice', return_value=(2, 3, 4)):
+            game.start(first.token)
+            game.place(first.token, POSITIONS[0], 2, game.turn)
+            game.place(second.token, POSITIONS[0], 2, game.turn)
+        self.assertEqual(game.state, 'playing')
+        self.assertEqual(game.turn, 2)
+        self.assertEqual(game.ready, set())
 
     def test_skulls_are_anonymous_other_boards_and_override_dice(self):
         with patch('MathGame1.RNG.choice', return_value=(6, 6, 6)):
@@ -834,7 +859,7 @@ class GamePageTests(unittest.TestCase):
             disconnect.assert_called_once_with(game, player.token, ui.context.client.id)
 
     def test_continue_countdown_updates_without_redrawing(self):
-        game = Game('TEST', continue_seconds=5)
+        game = Game('TEST', turn_seconds=10, continue_seconds=5)
         ana, luis = game.add_player('Ana'), game.add_player('Luis')
         with patch('MathGame1.time.monotonic', return_value=100), \
                 patch('MathGame1.RNG.choice', return_value=(2, 3, 4)):
