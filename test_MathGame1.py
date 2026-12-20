@@ -2,9 +2,10 @@ import asyncio
 import unittest
 from unittest.mock import MagicMock, patch
 
-from MathGame1 import (CONNECTIONS, DISCONNECT_TASKS, DOORS, HEART, KEY, POSITIONS, ROOMS, SKULL,
-                       TOKENS, Game, analyze_board, connect_player, create_game, disconnect_player,
-                       draw_board, draw_roll, expire_games, game_page, index, score, score_overlay,
+from MathGame1 import (CONNECTIONS, DISCONNECT_TASKS, DOORS, HEART, HEX_COLUMN_LENGTHS,
+                       HEX_DOORS, HEX_POSITIONS, KEY, POSITIONS, ROOMS, SKULL, TOKENS, Game,
+                       analyze_board, connect_player, create_game, disconnect_player, draw_board,
+                       draw_roll, expire_games, game_page, index, neighbors, score, score_overlay,
                        skull_overlay)
 
 
@@ -115,6 +116,7 @@ class IndexTests(unittest.TestCase):
                 patch('MathGame1.ui') as ui:
             ui.refreshable.side_effect = refreshable
             ui.input.return_value.classes.return_value.value = 'Ana'
+            ui.select.return_value.classes.return_value.value = 'square'
             checkbox, continue_checkbox = MagicMock(value=False), MagicMock(value=False)
             seconds, continue_seconds = MagicMock(value=30), MagicMock(value=15)
             ui.checkbox.side_effect = [checkbox, continue_checkbox]
@@ -141,9 +143,12 @@ class IndexTests(unittest.TestCase):
             confirm()
             self.assertEqual(ROOMS, {})
             continue_seconds.value = 7
+            ui.select.return_value.classes.return_value.value = 'hex'
             confirm()
-            self.assertEqual(next(iter(ROOMS.values())).turn_seconds, 12)
-            self.assertEqual(next(iter(ROOMS.values())).continue_seconds, 7)
+            game = next(iter(ROOMS.values()))
+            self.assertEqual(game.turn_seconds, 12)
+            self.assertEqual(game.continue_seconds, 7)
+            self.assertEqual(game.board_mode, 'hex')
 
 
 class DiceTests(unittest.TestCase):
@@ -214,6 +219,15 @@ class TimedGameTests(unittest.TestCase):
                     create_game('Luis', continue_seconds=15)
                 game, _ = create_game('Luis', 10)
                 self.assertEqual(game.turn_seconds, 10)
+
+    def test_hexagonal_game_creation_uses_hexagonal_positions(self):
+        with patch.dict(ROOMS, {}, clear=True), patch.dict(TOKENS, {}, clear=True):
+            game, player = create_game('Ana', board_mode='hex')
+        self.assertEqual(game.board_mode, 'hex')
+        self.assertEqual(set(player.board), set(HEX_POSITIONS))
+        with patch.dict(ROOMS, {}, clear=True), patch.dict(TOKENS, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'tipo de tablero'):
+                create_game('Luis', board_mode='triangle')
 
     def test_deadline_is_exact_and_restart_waits_for_both_players(self):
         with patch('MathGame1.time.monotonic', return_value=100), \
@@ -505,6 +519,17 @@ class GameTests(unittest.TestCase):
         self.assertEqual(DOORS, {(1, 3), (2, 2), (3, 3), (4, 0), (4, 5), (5, 2), (5, 3)})
         self.assertEqual(len(self.first.board), 30)
 
+    def test_hex_board_shape_and_doors(self):
+        self.assertEqual([sum(column == c for _, column in HEX_POSITIONS) for c in range(7)],
+                         list(HEX_COLUMN_LENGTHS))
+        self.assertEqual(HEX_DOORS, {
+            (2, 0), (4, 0), (5, 2), (1, 3), (3, 3), (5, 4), (2, 6), (4, 6),
+        })
+        game = Game('HEX', board_mode='hex')
+        player = game.add_player('Ana')
+        self.assertEqual(set(player.board), set(HEX_POSITIONS))
+        self.assertTrue(all(len(neighbors(position, 'hex')) <= 6 for position in HEX_POSITIONS))
+
     def test_choices_and_special_dice(self):
         self.game.roll = (2, 3, 4)
         self.assertEqual(self.game.choices(), [2, 3, 4, 5, 6, 7, 9])
@@ -635,25 +660,34 @@ class GameTests(unittest.TestCase):
         self.assertNotIn(self.second.token, self.game.submitted)
 
     def test_complete_game(self):
-        with patch('MathGame1.RNG.choice', return_value=(1, 1, 1)):
-            self.game.start(self.first.token)
-            while self.game.state != 'finished':
-                turn = self.game.turn
-                if self.game.state == 'between_turns':
-                    for player in self.game.players:
-                        self.game.continue_turn(player.token, turn)
-                    continue
-                for player in self.game.players:
-                    if player.token in self.game.submitted:
+        hex_game = Game('HEX', turn_seconds=20, board_mode='hex')
+        hex_game.add_player('María')
+        hex_game.add_player('Luis')
+        for game in (self.game, hex_game):
+            with self.subTest(board_mode=game.board_mode), \
+                    patch('MathGame1.RNG.choice', return_value=(1, 1, 1)):
+                game.start(game.players[0].token)
+                while game.state != 'finished':
+                    turn = game.turn
+                    if game.state == 'between_turns':
+                        for player in game.players:
+                            game.continue_turn(player.token, turn)
                         continue
-                    roll = self.game.roll
-                    skull = roll[2] == 6
-                    target = self.game.player(self.game.targets[player.token]) if skull else player
-                    door = not skull and roll[0] == 6
-                    pos = next(pos for pos in POSITIONS if (pos in DOORS) == door and target.board[pos] is None)
-                    self.game.place(player.token, pos, None if skull else self.game.choices()[0], turn)
-        self.assertTrue(all(all(p.board[pos] is not None for pos in POSITIONS if pos not in DOORS)
-                            for p in self.game.players))
+                    for player in game.players:
+                        if player.token in game.submitted:
+                            continue
+                        roll = game.roll
+                        skull = roll[2] == 6
+                        target = game.player(game.targets[player.token]) if skull else player
+                        door = not skull and roll[0] == 6
+                        position = next(
+                            pos for pos in game.positions
+                            if (pos in game.doors) == door and target.board[pos] is None
+                        )
+                        game.place(player.token, position, None if skull else game.choices()[0], turn)
+                self.assertTrue(all(all(player.board[pos] is not None
+                                        for pos in game.positions if pos not in game.doors)
+                                    for player in game.players))
 
     def test_game_finishes_with_empty_doors(self):
         self.game.state = 'playing'
@@ -708,6 +742,17 @@ class GameTests(unittest.TestCase):
                       (3, 4): 7, (3, 5): 7, (4, 5): 7,
                       (5, 0): SKULL, (5, 1): 9, (5, 5): SKULL})
         self.assertEqual(score(board), {'secuencias': 3, 'grupos': 3, 'calaveras': 0, 'total': 6})
+
+    def test_hex_scoring_uses_only_hexagonal_neighbors(self):
+        board = dict.fromkeys(HEX_POSITIONS)
+        board.update({(2, 0): 1, (3, 1): 2, (1, 1): 7, (1, 2): 7,
+                      (2, 2): 7, (2, 4): SKULL, (3, 5): 9})
+        analysis = analyze_board(board, 'hex')
+        self.assertEqual(analysis.scores['secuencias'], 0)
+        self.assertEqual(analysis.scores['grupos'], 3)
+        self.assertEqual(analysis.negative_skulls, {(2, 4)})
+        self.assertEqual(analyze_board(board).scores['secuencias'], 2)
+        self.assertEqual(score(board, 'hex'), analysis.scores)
 
     def test_only_longest_increasing_sequence_scores(self):
         board = dict.fromkeys(POSITIONS)

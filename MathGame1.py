@@ -27,6 +27,16 @@ POSITIONS = tuple(
     if row >= 2 or (row == 0 and column in (2, 3)) or (row == 1 and 1 <= column <= 4)
 )
 DOORS = {(1, 3), (2, 2), (3, 3), (4, 0), (4, 5), (5, 2), (5, 3)}
+HEX_COLUMN_LENGTHS = (4, 5, 5, 6, 5, 5, 4)
+HEX_COLUMN_STARTS = tuple(6 - length for length in HEX_COLUMN_LENGTHS)
+HEX_POSITIONS = tuple(
+    (row, column)
+    for column, (length, start) in enumerate(zip(HEX_COLUMN_LENGTHS, HEX_COLUMN_STARTS))
+    for row in range(start, start + length)
+)
+HEX_DOORS = {
+    (2, 0), (4, 0), (5, 2), (1, 3), (3, 3), (5, 4), (2, 6), (4, 6),
+}
 ROLLS = tuple(product(range(1, 7), repeat=3))
 RNG = random.SystemRandom()
 ROOMS: dict[str, Game] = {}
@@ -84,6 +94,19 @@ GAME_CSS = '''
     }
     .board-grid.skull-board {
         background: #263d39;
+    }
+    .board-hex-cell, .board-hex-result {
+        position: absolute;
+        width: 15.8333%;
+        height: 13.7167%;
+        clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+    }
+    .board-hex-cell {
+        border-radius: 0;
+        font-size: 1.15rem;
+    }
+    .board-hex-result {
+        border-radius: 0;
     }
     .board-void {
         background: #b7cfb2;
@@ -291,8 +314,19 @@ GAME_CSS = '''
 '''
 
 
-def neighbors(position: Position) -> list[Position]:
+def neighbors(position: Position, board_mode: str = 'square') -> list[Position]:
     row, column = position
+    if board_mode == 'hex':
+        row_offsets = (0, -1) if column % 2 == 0 else (0, 1)
+        return [
+            other
+            for other in (
+                (row - 1, column), (row + 1, column),
+                *((row + offset, column - 1) for offset in row_offsets),
+                *((row + offset, column + 1) for offset in row_offsets),
+            )
+            if other in HEX_POSITIONS
+        ]
     return [
         (row + dr, column + dc)
         for dr in (-1, 0, 1)
@@ -312,7 +346,7 @@ class BoardAnalysis:
     negative_skulls: set[Position]
 
 
-def analyze_board(board: dict[Position, Cell]) -> BoardAnalysis:
+def analyze_board(board: dict[Position, Cell], board_mode: str = 'square') -> BoardAnalysis:
     """Calcula la puntuación y las casillas que la explican."""
     numbers = {position: value for position, value in board.items() if isinstance(value, int)}
     paths: dict[Position, list[Position]] = {}
@@ -321,7 +355,7 @@ def analyze_board(board: dict[Position, Cell]) -> BoardAnalysis:
     edges: list[tuple[Position, Position]] = []
     ordered = sorted(numbers, key=lambda pos: (numbers[pos], pos))
     for position in ordered:
-        predecessors = [other for other in neighbors(position)
+        predecessors = [other for other in neighbors(position, board_mode)
                         if numbers.get(other) == numbers[position] - 1]
         predecessors_by_position[position] = predecessors
         edges.extend((other, position) for other in predecessors)
@@ -357,7 +391,7 @@ def analyze_board(board: dict[Position, Cell]) -> BoardAnalysis:
         while stack:
             current = stack.pop()
             component.add(current)
-            for other in neighbors(current):
+            for other in neighbors(current, board_mode):
                 if other not in visited and numbers.get(other) == value:
                     visited.add(other)
                     stack.append(other)
@@ -365,7 +399,7 @@ def analyze_board(board: dict[Position, Cell]) -> BoardAnalysis:
             scored_values.add(value)
             group_cells.update(component)
     positive_skulls = {position for position, value in board.items() if value == SKULL
-                       and any(board.get(other) == 9 for other in neighbors(position))}
+                       and any(board.get(other) == 9 for other in neighbors(position, board_mode))}
     negative_skulls = {position for position, value in board.items() if value == SKULL} - positive_skulls
     sequences = len(longest)
     groups = 3 * len(scored_values)
@@ -375,8 +409,8 @@ def analyze_board(board: dict[Position, Cell]) -> BoardAnalysis:
     return BoardAnalysis(scores, longest, edges, shorter_edges, group_cells, positive_skulls, negative_skulls)
 
 
-def score(board: dict[Position, Cell]) -> dict[str, int]:
-    return analyze_board(board).scores
+def score(board: dict[Position, Cell], board_mode: str = 'square') -> dict[str, int]:
+    return analyze_board(board, board_mode).scores
 
 
 @dataclass
@@ -403,6 +437,15 @@ class Game:
     continue_deadline: float | None = None
     timed_out: set[str] = field(default_factory=set)
     ended_early: bool = False
+    board_mode: str = 'square'
+
+    @property
+    def positions(self) -> tuple[Position, ...]:
+        return HEX_POSITIONS if self.board_mode == 'hex' else POSITIONS
+
+    @property
+    def doors(self) -> set[Position]:
+        return HEX_DOORS if self.board_mode == 'hex' else DOORS
 
     def add_player(self, name: str) -> Player:
         name = name.strip()
@@ -412,7 +455,7 @@ class Game:
             raise ValueError('Escribe un nombre de entre 1 y 30 caracteres.')
         if any(player.name.casefold() == name.casefold() for player in self.players):
             raise ValueError('Ese nombre ya está en uso en la partida.')
-        player = Player(name)
+        player = Player(name, board=dict.fromkeys(self.positions))
         self.players.append(player)
         TOKENS[player.token] = self
         self.revision += 1
@@ -429,7 +472,7 @@ class Game:
             predecessor = next(t for t, target in self.targets.items() if target == token)
             self.targets[predecessor] = successor
             if predecessor not in self.submitted and not any(
-                    self.player(successor).board[pos] is None for pos in POSITIONS if pos not in DOORS):
+                    self.player(successor).board[pos] is None for pos in self.positions if pos not in self.doors):
                 self.submitted.add(predecessor)
         self.players = [p for p in self.players if p.token != token]
         self.submitted.discard(token)
@@ -478,15 +521,15 @@ class Game:
         self.ready.clear()
         self.deadline = None
         self.continue_deadline = None
-        if all(all(player.board[pos] is not None for pos in POSITIONS if pos not in DOORS)
+        if all(all(player.board[pos] is not None for pos in self.positions if pos not in self.doors)
                for player in self.players):
             self.state = 'finished'
             self.roll = None
             self.revision += 1
             return
 
-        door_possible = any(any(p.board[pos] is None for pos in DOORS) for p in self.players)
-        normal_possible = any(any(p.board[pos] is None for pos in POSITIONS if pos not in DOORS)
+        door_possible = any(any(p.board[pos] is None for pos in self.doors) for p in self.players)
+        normal_possible = any(any(p.board[pos] is None for pos in self.positions if pos not in self.doors)
                               for p in self.players)
         valid = [
             roll for roll in ROLLS
@@ -506,14 +549,14 @@ class Game:
             for index, player in enumerate(shuffled):
                 target = shuffled[(index + 1) % len(shuffled)]
                 self.targets[player.token] = target.token
-                if not any(target.board[pos] is None for pos in POSITIONS if pos not in DOORS):
+                if not any(target.board[pos] is None for pos in self.positions if pos not in self.doors):
                     self.submitted.add(player.token)
         else:
             is_door_turn = self.roll[0] == 6
             self.submitted.update(
                 player.token for player in self.players
-                if not any(player.board[pos] is None for pos in POSITIONS
-                           if (pos in DOORS) == is_door_turn)
+                if not any(player.board[pos] is None for pos in self.positions
+                           if (pos in self.doors) == is_door_turn)
             )
         if self.turn_seconds is not None:
             self.deadline = time.monotonic() + self.turn_seconds
@@ -542,7 +585,7 @@ class Game:
         target = self.player(self.targets[token]) if skull else player
         if position not in target.board or target.board[position] is not None:
             raise ValueError('Elige una casilla vacía.')
-        if (position in DOORS) != (not skull and self.roll[0] == 6):
+        if (position in self.doors) != (not skull and self.roll[0] == 6):
             raise ValueError('La tirada no permite usar esa casilla.')
         if not skull and number not in self.choices():
             raise ValueError('Elige un número permitido por los dados.')
@@ -585,7 +628,7 @@ class Game:
             raise ValueError('Ya has jugado en este turno.')
         choices = self.choices()
         positions = [pos for pos, value in self.player(token).board.items()
-                     if value is None and (pos in DOORS) == (self.roll[0] == 6)]
+                     if value is None and (pos in self.doors) == (self.roll[0] == 6)]
         if not choices or not positions:
             raise ValueError('No hay números o casillas disponibles en este turno.')
         number = RNG.choice(choices)
@@ -618,7 +661,8 @@ class Game:
                 continue
             if skull:
                 target = self.player(self.targets[player.token])
-                positions = [pos for pos, value in target.board.items() if value is None and pos not in DOORS]
+                positions = [pos for pos, value in target.board.items()
+                             if value is None and pos not in self.doors]
                 if not positions:
                     raise ValueError('No hay casillas disponibles para colocar la calavera.')
                 self._place(player.token, RNG.choice(positions), None, self.turn)
@@ -628,17 +672,19 @@ class Game:
 
 
 def create_game(name: str, turn_seconds: int | None = None,
-                continue_seconds: int | None = None) -> tuple[Game, Player]:
+                continue_seconds: int | None = None, board_mode: str = 'square') -> tuple[Game, Player]:
     for value, description in ((turn_seconds, 'por turno'), (continue_seconds, 'para continuar')):
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
             raise ValueError(f'El tiempo {description} debe ser un número entero de segundos mayor que cero.')
     if continue_seconds is not None and turn_seconds is None:
         raise ValueError('La espera máxima para continuar requiere un límite de tiempo por turno.')
+    if board_mode not in ('square', 'hex'):
+        raise ValueError('El tipo de tablero no es válido.')
     while True:
         code = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         if code not in ROOMS:
             break
-    game = Game(code, turn_seconds=turn_seconds, continue_seconds=continue_seconds)
+    game = Game(code, turn_seconds=turn_seconds, continue_seconds=continue_seconds, board_mode=board_mode)
     player = game.add_player(name)
     ROOMS[code] = game
     return game, player
@@ -742,6 +788,11 @@ def index() -> None:
                 timed_continue.bind_enabled_from(timed, 'value')
                 continue_seconds = ui.number('Segundos para continuar', value=15, min=1, step=1,
                                              precision=0).bind_visibility_from(timed_continue, 'value')
+                board_mode = ui.select(
+                    {'square': 'Cuadrado', 'hex': 'Hexagonal'},
+                    value='square',
+                    label='Forma del tablero',
+                ).classes('w-full')
 
                 def reset_continue_limit(event) -> None:
                     if not event.value:
@@ -760,7 +811,7 @@ def index() -> None:
                     try:
                         turn_limit = read_seconds(timed.value, seconds.value, 'por turno')
                         continue_limit = read_seconds(timed_continue.value, continue_seconds.value, 'para continuar')
-                        _, player = create_game(name.value or '', turn_limit, continue_limit)
+                        _, player = create_game(name.value or '', turn_limit, continue_limit, board_mode.value)
                     except ValueError as error:
                         notice(error)
                         return
@@ -919,7 +970,7 @@ def game_page(token: str = '') -> None:
             if game.state == 'finished':
                 if game.ended_early:
                     ui.label('La partida ha terminado porque solo queda un jugador.').classes('font-bold')
-                results = sorted(((p, analyze_board(p.board)) for p in game.players),
+                results = sorted(((p, analyze_board(p.board, game.board_mode)) for p in game.players),
                                  key=lambda item: item[1].scores['total'], reverse=True)
                 best = max(analysis.scores['total'] for _, analysis in results)
                 winners = [p.name for p, analysis in results if analysis.scores['total'] == best]
@@ -944,7 +995,7 @@ def game_page(token: str = '') -> None:
                         ui.label('Línea verde: secuencia puntuable; gris discontinua: secuencia menor '
                                  'de al menos 3 casillas. Fondo de color: grupo; verde: calavera positiva; '
                                  'cruz roja: negativa.').classes('text-sm')
-                        draw_board(p.board, None, analysis=analysis)
+                        draw_board(p.board, None, analysis=analysis, board_mode=game.board_mode)
                         ui.button('Cerrar', on_click=board_dialog.close)
                     board_dialog.open()
 
@@ -1015,7 +1066,7 @@ def game_page(token: str = '') -> None:
             if done:
                 ui.label('Ya has jugado o no tienes una casilla válida. Esperando a los demás.')
                 ui.label('Tu tablero:')
-                draw_board(player.board, None)
+                draw_board(player.board, None, board_mode=game.board_mode)
                 return
             if skull:
                 target = game.player(game.targets[token])
@@ -1065,7 +1116,8 @@ def game_page(token: str = '') -> None:
                 update()
 
             draw_board(target.board, place if skull or selected['number'] is not None else None,
-                       doors_only=not skull and game.roll[0] == 6, skull_target=skull)
+                       doors_only=not skull and game.roll[0] == 6, skull_target=skull,
+                       board_mode=game.board_mode)
 
     def update() -> None:
         if seen['revision'] != game.revision:
@@ -1093,7 +1145,14 @@ def overlay_svg(shapes: list[str]) -> str:
             'width="100%" height="100%" aria-hidden="true">' + ''.join(shapes) + '</svg>')
 
 
-def score_overlay(analysis: BoardAnalysis) -> str:
+def cell_center(position: Position, board_mode: str = 'square') -> tuple[float, float]:
+    row, column = position
+    if board_mode == 'hex':
+        return 75 + column * 75, 43.3 + row * 86.6 + (column % 2) * 43.3
+    return column * 100 + 50, row * 100 + 50
+
+
+def score_overlay(analysis: BoardAnalysis, board_mode: str = 'square') -> str:
     longest_edges = set(zip(analysis.longest_sequence, analysis.longest_sequence[1:]))
     lines = []
     displayed_edges = [(edge, False) for edge in analysis.shorter_sequence_edges if edge not in longest_edges]
@@ -1102,24 +1161,33 @@ def score_overlay(analysis: BoardAnalysis) -> str:
         color = '#15803d' if scoring else '#64748b'
         width = 8 if scoring else 4
         dash = '' if scoring else ' stroke-dasharray="12 8"'
-        lines.append(f'<line x1="{start[1] * 100 + 50}" y1="{start[0] * 100 + 50}" '
-                     f'x2="{end[1] * 100 + 50}" y2="{end[0] * 100 + 50}" '
+        start_x, start_y = cell_center(start, board_mode)
+        end_x, end_y = cell_center(end, board_mode)
+        lines.append(f'<line x1="{start_x}" y1="{start_y}" '
+                     f'x2="{end_x}" y2="{end_y}" '
                      f'stroke="{color}" stroke-width="{width}" stroke-linecap="round"{dash}/>')
     return overlay_svg(lines)
 
 
-def skull_overlay(analysis: BoardAnalysis) -> str:
+def skull_overlay(analysis: BoardAnalysis, board_mode: str = 'square') -> str:
     crosses = []
-    for row, column in analysis.negative_skulls:
-        x, y = column * 100, row * 100
-        crosses.append(f'<path d="M {x + 20} {y + 20} L {x + 80} {y + 80} '
-                       f'M {x + 80} {y + 20} L {x + 20} {y + 80}" '
+    for position in analysis.negative_skulls:
+        center_x, center_y = cell_center(position, board_mode)
+        half_width, half_height = (25, 22) if board_mode == 'hex' else (30, 30)
+        crosses.append(f'<path d="M {center_x - half_width} {center_y - half_height} '
+                       f'L {center_x + half_width} {center_y + half_height} '
+                       f'M {center_x + half_width} {center_y - half_height} '
+                       f'L {center_x - half_width} {center_y + half_height}" '
                        'stroke="#dc2626" stroke-width="9" stroke-linecap="round"/>')
     return overlay_svg(crosses)
 
 
 def draw_board(board: dict[Position, Cell], on_place, doors_only: bool = False,
-               analysis: BoardAnalysis | None = None, skull_target: bool = False) -> None:
+               analysis: BoardAnalysis | None = None, skull_target: bool = False,
+               board_mode: str = 'square') -> None:
+    if board_mode == 'hex':
+        draw_hex_board(board, on_place, doors_only, analysis, skull_target)
+        return
     grid_classes = 'board-grid grid grid-cols-6 w-full relative aspect-square'
     if skull_target:
         grid_classes += ' skull-board'
@@ -1177,6 +1245,63 @@ def draw_board(board: dict[Position, Cell], on_place, doors_only: bool = False,
                 'absolute inset-0 w-full h-full pointer-events-none z-10'
             )
             ui.html(skull_overlay(analysis), sanitize=False).classes(
+                'absolute inset-0 w-full h-full pointer-events-none z-30'
+            )
+
+
+def draw_hex_board(board: dict[Position, Cell], on_place, doors_only: bool = False,
+                   analysis: BoardAnalysis | None = None, skull_target: bool = False) -> None:
+    grid_classes = 'board-grid board-hex-grid w-full relative aspect-square'
+    if skull_target:
+        grid_classes += ' skull-board'
+    with ui.element('div').classes('board-frame w-full'), ui.element('div').classes(grid_classes):
+        for position in HEX_POSITIONS:
+            row, column = position
+            value = board[position]
+            door = position in HEX_DOORS
+            cell_number = row - HEX_COLUMN_STARTS[column] + 1
+            label = str(value) if value is not None else ('🚪' if door else '')
+            description = (f'Columna {column + 1}, hexágono {cell_number}, '
+                           f'{str(value) if value is not None else ("puerta vacía" if door else "vacía")}')
+            center_x, center_y = cell_center(position, 'hex')
+            placement = (f'left: {(center_x - 47.5) / 6}%; '
+                         f'top: {(center_y - 41.15) / 6}%;')
+            if analysis is not None:
+                if position in analysis.group_cells:
+                    description += ', grupo puntuable'
+                if position in analysis.positive_skulls:
+                    description += ', calavera positiva'
+                elif position in analysis.negative_skulls:
+                    description += ', calavera negativa'
+                if position in analysis.longest_sequence:
+                    description += ', secuencia puntuable'
+                with ui.element('div').classes(
+                        'board-result-cell board-hex-result min-w-0 min-h-0 overflow-hidden border '
+                        'flex items-center justify-center text-xl'
+                ).style(placement).props(f'aria-label="{description}"') as cell:
+                    if position in analysis.group_cells and isinstance(value, int):
+                        cell.style(f'background-color: {GROUP_COLORS[(value - 1) % len(GROUP_COLORS)]}')
+                    if position in analysis.positive_skulls:
+                        cell.style('background-color: #86efac')
+                    text = ui.label(label).classes('relative z-20')
+                    if (value is None and door) or value == SKULL:
+                        text.style('font-size: 1.35rem; line-height: 1')
+                    elif isinstance(value, int):
+                        text.classes('board-number')
+                continue
+            enabled = on_place is not None and value is None and door == doors_only
+            button = ui.button(label, on_click=lambda e, p=position: on_place(p)).classes(
+                'board-cell board-hex-cell min-w-0 min-h-0 overflow-hidden p-0 text-lg'
+            ).style(placement).props(f'outline aria-label="{description}"')
+            if skull_target:
+                button.props('color=white')
+            if not enabled:
+                button.disable()
+        if analysis is not None:
+            ui.html(score_overlay(analysis, 'hex'), sanitize=False).classes(
+                'absolute inset-0 w-full h-full pointer-events-none z-10'
+            )
+            ui.html(skull_overlay(analysis, 'hex'), sanitize=False).classes(
                 'absolute inset-0 w-full h-full pointer-events-none z-30'
             )
 

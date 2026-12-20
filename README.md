@@ -36,6 +36,11 @@ la partida termina y se muestran sus resultados.
 
 ## Reglas aplicadas
 
+- Al crear una partida se puede elegir un tablero cuadrado o hexagonal. El
+  hexagonal tiene siete columnas con 4, 5, 5, 6, 5, 5 y 4 hexágonos; sus ocho
+  puertas están en las columnas 1 (hexágonos 1 y 3), 3 (5), 4 (2 y 4),
+  5 (5) y 7 (1 y 3), numeradas de arriba abajo. Secuencias, grupos y
+  calaveras usan sus vecinos hexagonales, con un máximo de seis.
 - La partida termina cuando todos los tableros tienen ocupadas sus casillas
   sin puerta, aunque queden puertas vacías.
 - Todos juegan una vez por turno. Si no se limita el tiempo por turno, al
@@ -66,8 +71,9 @@ la partida termina y se muestran sus resultados.
   también elegida al azar.
 - Una secuencia es un camino de números adyacentes que aumenta de uno en
   uno. Solo puntúa la secuencia más larga, con un punto por cada casilla;
-  una casilla aislada no puntúa. La adyacencia incluye horizontal, vertical
-  y diagonal. Al finalizar se muestra la clasificación con el desglose de
+  una casilla aislada no puntúa. En el tablero cuadrado la adyacencia incluye
+  horizontal, vertical y diagonal; en el hexagonal incluye sus seis vecinos.
+  Al finalizar se muestra la clasificación con el desglose de
   puntos y un botón para consultar el tablero de cada jugador, junto con su
   puntuación total y desglosada. En esos tableros se muestra en verde la
   secuencia puntuable y con líneas grises discontinuas las secuencias completas
