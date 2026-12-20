@@ -1,8 +1,9 @@
 # MathGame1
 
 Juego multijugador para móviles. Una persona crea la partida y comparte el código;
-los demás se unen con su propio nombre. El creador inicia la partida cuando todos
-están presentes. Se necesitan al menos dos jugadores.
+los demás se unen con su propio nombre. La sala muestra el total de jugadores y
+quién sigue en línea. El creador puede iniciar cuando haya al menos dos conectados;
+solo esos jugadores participarán.
 La pantalla inicial muestra los códigos de las partidas que todavía no han
 empezado y destaca la opción de unirse mientras haya alguna disponible.
 Si aún no se ha creado ninguna partida, muestra el logotipo, el nombre y la
@@ -27,9 +28,11 @@ Render puede suspender los servicios inactivos según el plan contratado.
 El código permite unirse antes de empezar. La dirección personal de la página
 identifica al jugador: no la compartas; comparte solo el código.
 Si un jugador se desconecta, dispone de unos segundos para reconectarse; si
-no vuelve, se elimina de la partida. Si el creador abandona la sala de espera,
-el siguiente jugador pasa a ser el creador. Durante la partida, si solo queda
-un jugador, la partida termina y se muestran sus resultados.
+no vuelve, se elimina de la partida. En la sala de espera, el creador también
+puede iniciar antes de que venza ese plazo: los jugadores desconectados se
+excluyen de esa partida. Si el creador abandona la sala de espera, el siguiente
+jugador pasa a ser el creador. Durante la partida, si solo queda un jugador,
+la partida termina y se muestran sus resultados.
 
 ## Reglas aplicadas
 

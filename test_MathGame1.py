@@ -378,6 +378,22 @@ class ContinueTimeoutTests(unittest.TestCase):
 
 
 class DisconnectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_connection_status_changes_increment_the_game_revision(self):
+        game = Game('TEST')
+        player = game.add_player('Ana')
+        with patch.dict(TOKENS, {player.token: game}, clear=True), \
+                patch.dict(CONNECTIONS, {}, clear=True), patch.dict(DISCONNECT_TASKS, {}, clear=True):
+            revision = game.revision
+            connect_player(game, player.token, 'first')
+            self.assertEqual(game.revision, revision + 1)
+            connect_player(game, player.token, 'second')
+            self.assertEqual(game.revision, revision + 1)
+            disconnect_player(game, player.token, 'first')
+            self.assertEqual(game.revision, revision + 1)
+            disconnect_player(game, player.token, 'second')
+            self.assertEqual(game.revision, revision + 2)
+            DISCONNECT_TASKS[player.token].cancel()
+
     async def test_disconnect_waits_and_reconnection_or_other_tab_prevents_removal(self):
         game = Game('TEST')
         ana = game.add_player('Ana')
@@ -744,6 +760,43 @@ class GameTests(unittest.TestCase):
 
 
 class GamePageTests(unittest.TestCase):
+    def test_waiting_room_shows_player_count_presence_and_starts_only_online_players(self):
+        game = Game('TEST')
+        ana, luis, maria = [game.add_player(name) for name in ('Ana', 'Luis', 'María')]
+        labels = []
+
+        def make_label(text):
+            labels.append(text)
+            return MagicMock()
+
+        with patch.dict(TOKENS, {p.token: game for p in game.players}, clear=True), \
+                patch.dict(CONNECTIONS, {ana.token: {'ana'}, luis.token: {'luis'}}, clear=True), \
+                patch('MathGame1.ui') as ui:
+            ui.refreshable.side_effect = lambda render: render
+            ui.label.side_effect = make_label
+            game_page(ana.token)
+
+            self.assertIn('3', labels)
+            self.assertIn('2 en línea', labels)
+            self.assertIn('En línea', labels)
+            self.assertIn('Desconectado', labels)
+            start = next(call.kwargs['on_click'] for call in ui.button.call_args_list
+                         if call.args[0] == 'Empezar partida')
+            start()
+            self.assertNotIn(maria.token, TOKENS)
+
+        self.assertEqual(game.state, 'playing')
+        self.assertEqual(game.players, [ana, luis])
+
+    def test_waiting_room_needs_two_online_players_before_removing_anyone(self):
+        game = Game('TEST')
+        ana, luis = game.add_player('Ana'), game.add_player('Luis')
+        with patch.dict(CONNECTIONS, {ana.token: {'ana'}}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'dos jugadores en línea'):
+                game.start(ana.token, {ana.token})
+        self.assertEqual(game.players, [ana, luis])
+        self.assertEqual(game.state, 'waiting')
+
     def test_instruction_precedes_dice_for_each_turn_type(self):
         for roll, instruction in (
                 ((2, 3, 4), 'Número y casilla sin puerta; fallo: al azar.'),

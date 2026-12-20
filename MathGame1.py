@@ -136,6 +136,56 @@ GAME_CSS = '''
     .status-turn {
         background: linear-gradient(#fff0cc, #f8dca4);
     }
+    .lobby-count-card {
+        padding: 1rem;
+        border: 2px solid #d5a843;
+        border-radius: 1rem;
+        background: linear-gradient(145deg, #fff7cf, #f4d276);
+        box-shadow: inset 0 2px 3px #fffbea, 0 5px 0 #b8872c, 0 9px 14px #80662b38;
+        color: #654012;
+    }
+    .lobby-count {
+        font-size: clamp(3.5rem, 18vw, 6rem);
+        font-weight: 900;
+        line-height: 1;
+    }
+    .lobby-player {
+        padding: 0.65rem 0.8rem;
+        border: 1px solid #c5d6c6;
+        border-radius: 0.75rem;
+        background: linear-gradient(145deg, #fbfff8, #e5f0e2);
+        box-shadow: 0 3px 0 #b7cbb8;
+    }
+    .lobby-player-name { font-weight: 700; overflow-wrap: anywhere; }
+    .lobby-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        white-space: nowrap;
+        font-size: 0.875rem;
+        font-weight: 700;
+    }
+    .lobby-status::before {
+        content: '';
+        width: 0.65rem;
+        height: 0.65rem;
+        border-radius: 50%;
+        background: #15803d;
+        box-shadow: 0 0 0 3px #dcfce7;
+    }
+    .lobby-status.offline { color: #64748b; }
+    .lobby-status.offline::before {
+        background: #94a3b8;
+        box-shadow: 0 0 0 3px #e2e8f0;
+    }
+    .lobby-creator {
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        background: #fef3c7;
+        color: #854d0e;
+        font-size: 0.75rem;
+        font-weight: 700;
+    }
     .game-logo { width: min(100%, 520px); }
     .game-logo svg { width: 100%; height: auto; display: block; }
     .clock-value { font-size: 1.35rem; font-weight: 700; }
@@ -403,9 +453,22 @@ class Game:
         elif self.state == 'between_turns' and len(self.ready) == len(self.players):
             self.next_turn()
 
-    def start(self, token: str) -> None:
+    def start(self, token: str, online_tokens: set[str] | None = None) -> None:
         if self.state != 'waiting' or not self.players or self.players[0].token != token:
             raise ValueError('Solo el creador puede iniciar la partida.')
+        if online_tokens is not None:
+            online_players = [player for player in self.players if player.token in online_tokens]
+            if token not in online_tokens:
+                raise ValueError('El creador debe estar en línea para iniciar la partida.')
+            if len(online_players) < 2:
+                raise ValueError('Se necesitan al menos dos jugadores en línea.')
+            for offline_player in self.players.copy():
+                if offline_player.token not in online_tokens:
+                    task = DISCONNECT_TASKS.pop(offline_player.token, None)
+                    if task is not None:
+                        task.cancel()
+                    CONNECTIONS.pop(offline_player.token, None)
+                    self.remove_player(offline_player.token)
         if len(self.players) < 2:
             raise ValueError('Se necesitan al menos dos jugadores.')
         self.state = 'playing'
@@ -591,7 +654,11 @@ async def expiration_loop() -> None:
 def connect_player(game: Game, token: str, client_id: str) -> None:
     if TOKENS.get(token) is not game:
         return
-    CONNECTIONS.setdefault(token, set()).add(client_id)
+    clients = CONNECTIONS.setdefault(token, set())
+    was_online = bool(clients)
+    clients.add(client_id)
+    if not was_online:
+        game.revision += 1
     task = DISCONNECT_TASKS.pop(token, None)
     if task is not None:
         task.cancel()
@@ -605,6 +672,7 @@ def disconnect_player(game: Game, token: str, client_id: str) -> None:
     if clients:
         return
     del CONNECTIONS[token]
+    game.revision += 1
 
     async def remove_after_grace() -> None:
         await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
@@ -802,15 +870,33 @@ def game_page(token: str = '') -> None:
                     ui.label(f'Turno {game.turn}').classes('status-badge status-turn font-bold')
             if game.state == 'waiting':
                 ui.label('Comparte el código de partida. No compartas la dirección de esta página.')
-                ui.label('Jugadores: ' + ', '.join(p.name for p in game.players))
+                online_count = sum(bool(CONNECTIONS.get(p.token)) for p in game.players)
+                with ui.column().classes('lobby-count-card w-full items-center gap-1'):
+                    ui.label(str(len(game.players))).classes('lobby-count')
+                    ui.label('jugadores en la partida').classes('font-bold')
+                    ui.label(f'{online_count} en línea')
+                with ui.column().classes('w-full gap-2'):
+                    for lobby_player in game.players:
+                        is_online = bool(CONNECTIONS.get(lobby_player.token))
+                        with ui.row().classes('lobby-player w-full items-center justify-between gap-2'):
+                            with ui.row().classes('items-center gap-2'):
+                                ui.label(lobby_player.name).classes('lobby-player-name')
+                                if lobby_player is game.players[0]:
+                                    ui.label('Creador').classes('lobby-creator')
+                            ui.label('En línea' if is_online else 'Desconectado').classes(
+                                'lobby-status' if is_online else 'lobby-status offline')
                 if game.turn_seconds is not None:
                     ui.label(f'Tiempo por turno: {game.turn_seconds} segundos')
                 if game.continue_seconds is not None:
                     ui.label(f'Espera máxima para continuar: {game.continue_seconds} segundos')
                 if player is game.players[0]:
                     def start() -> None:
+                        online_tokens = {
+                            lobby_player.token for lobby_player in game.players
+                            if CONNECTIONS.get(lobby_player.token)
+                        }
                         try:
-                            game.start(token)
+                            game.start(token, online_tokens)
                         except ValueError as error:
                             notice(error)
                     ui.button('Empezar partida', on_click=start)
