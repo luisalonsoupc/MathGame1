@@ -543,17 +543,25 @@ class GameTests(unittest.TestCase):
 
         board = dict.fromkeys(HEX_POSITIONS)
         skull_position = next(position for position in HEX_POSITIONS if position not in HEX_DOORS)
+        number_position = next(
+            position for position in HEX_POSITIONS
+            if position not in HEX_DOORS and position != skull_position
+        )
         board[skull_position] = SKULL
+        board[number_position] = 9
         with patch('MathGame1.ui') as ui:
             ui.button.side_effect = make_button
-            draw_board(board, None, board_mode='hex')
+            draw_board(board, None, skull_target=True, board_mode='hex')
         self.assertEqual(ui.button.call_count, len(HEX_POSITIONS))
         self.assertEqual(ui.html.call_count, 1)
         self.assertEqual(ui.html.call_args.args[0].count('<polygon '), len(HEX_POSITIONS))
+        self.assertIn('stroke="white"', ui.html.call_args.args[0])
         large_symbol_style = 'font-size: calc(100cqw / 6 * 0.8); line-height: 1'
         for position in (next(iter(HEX_DOORS)), skull_position):
             button = rendered_buttons[HEX_POSITIONS.index(position)]
             self.assertEqual(button.style.call_args_list[-1].args[0], large_symbol_style)
+        number_button = rendered_buttons[HEX_POSITIONS.index(number_position)]
+        self.assertEqual(number_button.props.call_args_list[-1].args[0], 'color=dark')
 
     def test_choices_and_special_dice(self):
         self.game.roll = (2, 3, 4)

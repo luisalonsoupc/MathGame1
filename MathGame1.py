@@ -1335,7 +1335,7 @@ def draw_hex_board(board: dict[Position, Cell], on_place, doors_only: bool = Fal
                 'board-cell board-hex-cell min-w-0 min-h-0 overflow-hidden p-0 text-lg'
             ).style(placement).props(f'outline aria-label="{description}"')
             if skull_target:
-                button.props('color=white')
+                button.props('color=dark')
             if (value is None and door) or value == SKULL:
                 button.style('font-size: calc(100cqw / 6 * 0.8); line-height: 1')
             if not enabled:
