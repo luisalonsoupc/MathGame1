@@ -113,6 +113,7 @@ GAME_CSS = '''
     }
     .board-hex-result {
         border-radius: 0;
+        background: #e7f3e5;
     }
     .board-void {
         background: #b7cfb2;
@@ -130,11 +131,12 @@ GAME_CSS = '''
         border-radius: inherit;
         background: linear-gradient(160deg, rgba(255, 255, 255, 0.5), rgba(147, 183, 151, 0.15));
     }
-    .board-hex-cell.q-btn--outline::before {
-        border-width: 0;
-    }
     .skull-board .board-cell.q-btn--outline::before {
         background: linear-gradient(160deg, rgba(179, 209, 195, 0.2), rgba(4, 20, 18, 0.2));
+    }
+    .board-hex-grid .board-hex-cell.q-btn--outline::before {
+        border-width: 0;
+        background: #e7f3e5;
     }
     .board-result-cell {
         border-width: 2px;
